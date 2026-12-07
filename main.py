@@ -2,21 +2,38 @@ from schedule_client import ScheduleClient
 from schedule_service import ScheduleService
 
 
+DAY_NAMES = (
+    "Понедельник",
+    "Вторник",
+    "Среда",
+    "Четверг",
+    "Пятница",
+    "Суббота",
+    "Воскресенье",
+)
+
+
 def main() -> None:
+    group_number = "5353"
+    week = "1"
+
     client = ScheduleClient()
     service = ScheduleService()
 
-    lessons = client.get_schedule("5353")
-    day_lessons = service.get_day_schedule(lessons, weekday=1, week="1")
+    lessons = client.get_schedule(group_number)
+    week_schedule = service.get_week_schedule(lessons, week)
 
-    print("Группа 5353 — понедельник первой недели")
+    print(f"Группа {group_number} — учебная неделя {week}")
 
-    if not day_lessons:
-        print("Занятий нет.")
-        return
+    for weekday, day_lessons in week_schedule.items():
+        print(f"\n{DAY_NAMES[weekday]}")
 
-    for lesson in day_lessons:
-        print(f"{lesson.start_time}–{lesson.end_time} — {lesson.name}")
+        if not day_lessons:
+            print("Занятий нет")
+            continue
+
+        for lesson in day_lessons:
+            print(f"{lesson.start_time}–{lesson.end_time} — {lesson.name}")
 
 
 if __name__ == "__main__":
