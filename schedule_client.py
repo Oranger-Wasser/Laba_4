@@ -1,3 +1,5 @@
+from datetime import date
+
 import requests
 
 from lesson import Lesson
@@ -5,6 +7,20 @@ from lesson import Lesson
 
 class ScheduleClient:
     API_URL = "https://digital.etu.ru/api/mobile/schedule"
+    SEMESTER_URL = "https://digital.etu.ru/api/mobile/semester"
+
+    def get_semester_dates(self) -> tuple[date, date]:
+        response = requests.get(
+            self.SEMESTER_URL,
+            params={"scheduleId": "publicated"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        semester = response.json()
+
+        start = date.fromisoformat(semester["startDate"][:10])
+        end = date.fromisoformat(semester["endDate"][:10])
+        return start, end
 
     def get_schedule(self, group_number: str) -> list[Lesson]:
         response = requests.get(

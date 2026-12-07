@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import requests
 import telebot
 
@@ -5,6 +7,8 @@ from lesson import Lesson
 from schedule_client import ScheduleClient
 from schedule_service import ScheduleService
 
+
+MOSCOW_TIME = timezone(timedelta(hours=3))
 
 DAYS = {
     "monday": (0, "Понедельник"),
@@ -16,6 +20,8 @@ DAYS = {
     "sunday": (6, "Воскресенье"),
 }
 
+DAY_NAMES = {weekday: name for weekday, name in DAYS.values()}
+
 RUSSIAN_COMMANDS = {
     day_name.lower(): command
     for command, (_, day_name) in DAYS.items()
@@ -23,6 +29,7 @@ RUSSIAN_COMMANDS = {
 RUSSIAN_COMMANDS["неделя"] = "all"
 RUSSIAN_COMMANDS["старт"] = "start"
 RUSSIAN_COMMANDS["помощь"] = "help"
+RUSSIAN_COMMANDS["завтра"] = "tomorrow"
 
 WEEK_ALIASES = {
     "1": "1",
@@ -59,6 +66,8 @@ HELP_TEXT = (
     f"{DAY_HELP}\n\n"
     "Расписание на неделю\n"
     "/all 2 5353 или неделя чёт 5353\n\n"
+    "Расписание на завтра\n"
+    "/tomorrow 5353 или завтра 5353\n\n"
     "Учебная неделя бывает нечётной (1) и чётной (2).\n"
     "Можно написать 1, нечёт, odd или 2, чёт, even.\n"
     "5353 — пример. Подставь номер своей группы.\n\n"
@@ -87,6 +96,32 @@ def run_bot(token: str) -> None:
     client = ScheduleClient()
     service = ScheduleService()
 
+    def handle_tomorrow(message, parts: list[str]) -> None:
+        if len(parts) != 2:
+            bot.reply_to(message, "Пример — завтра 5353 или /tomorrow 5353.")
+            return
+
+        group_number = parts[1]
+        today = datetime.now(MOSCOW_TIME).date()
+        tomorrow = service.get_tomorrow_date(today)
+
+        try:
+            semester_start, semester_end = client.get_semester_dates()
+            week = service.get_week_number(tomorrow, semester_start, semester_end)
+            lessons = client.get_schedule(group_number)
+        except requests.RequestException:
+            bot.reply_to(message, "Не удалось получить данные расписания ЛЭТИ.")
+            return
+        except ValueError as error:
+            bot.reply_to(message, str(error))
+            return
+
+        weekday = tomorrow.weekday()
+        day_lessons = service.get_day_schedule(lessons, weekday, week)
+        day_text = format_day(DAY_NAMES[weekday], day_lessons)
+        header = f"Группа {group_number} — {tomorrow:%d.%m.%Y}, {WEEK_LABELS[week]}"
+        bot.reply_to(message, f"{header}\n\n{day_text}")
+
     @bot.message_handler(content_types=["text"], func=lambda message: True)
     def handle_message(message) -> None:
         parts = message.text.split()
@@ -102,6 +137,10 @@ def run_bot(token: str) -> None:
 
         if command == "help":
             bot.reply_to(message, HELP_TEXT)
+            return
+
+        if command == "tomorrow":
+            handle_tomorrow(message, parts)
             return
 
         if command not in DAYS and command != "all":
