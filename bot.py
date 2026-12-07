@@ -30,6 +30,7 @@ RUSSIAN_COMMANDS["неделя"] = "all"
 RUSSIAN_COMMANDS["старт"] = "start"
 RUSSIAN_COMMANDS["помощь"] = "help"
 RUSSIAN_COMMANDS["завтра"] = "tomorrow"
+RUSSIAN_COMMANDS["ближайшая"] = "near_lesson"
 
 WEEK_ALIASES = {
     "1": "1",
@@ -68,6 +69,8 @@ HELP_TEXT = (
     "/all 2 5353 или неделя чёт 5353\n\n"
     "Расписание на завтра\n"
     "/tomorrow 5353 или завтра 5353\n\n"
+    "Ближайшая пара\n"
+    "/near_lesson 5353 или ближайшая 5353\n\n"
     "Учебная неделя бывает нечётной (1) и чётной (2).\n"
     "Можно написать 1, нечёт, odd или 2, чёт, even.\n"
     "5353 — пример. Подставь номер своей группы.\n\n"
@@ -122,6 +125,37 @@ def run_bot(token: str) -> None:
         header = f"Группа {group_number} — {tomorrow:%d.%m.%Y}, {WEEK_LABELS[week]}"
         bot.reply_to(message, f"{header}\n\n{day_text}")
 
+    def handle_near_lesson(message, parts: list[str]) -> None:
+        if len(parts) != 2:
+            bot.reply_to(message, "Пример — ближайшая 5353 или /near_lesson 5353.")
+            return
+
+        group_number = parts[1]
+        now = datetime.now(MOSCOW_TIME)
+
+        try:
+            semester_start, semester_end = client.get_semester_dates()
+            lessons = client.get_schedule(group_number)
+            nearest = service.get_near_lessons(
+                lessons, now, semester_start, semester_end
+            )
+        except requests.RequestException:
+            bot.reply_to(message, "Не удалось получить данные расписания ЛЭТИ.")
+            return
+        except ValueError as error:
+            bot.reply_to(message, str(error))
+            return
+
+        if nearest is None:
+            bot.reply_to(message, "Ближайшие пары не найдены в опубликованном расписании.")
+            return
+
+        starts_at, near_lessons = nearest
+        title = "Ближайшая пара" if len(near_lessons) == 1 else "Ближайшие пары"
+        day_text = format_day(DAY_NAMES[starts_at.weekday()], near_lessons)
+        header = f"{title} группы {group_number} — {starts_at:%d.%m.%Y}"
+        bot.reply_to(message, f"{header}\n\n{day_text}")
+
     @bot.message_handler(content_types=["text"], func=lambda message: True)
     def handle_message(message) -> None:
         parts = message.text.split()
@@ -141,6 +175,10 @@ def run_bot(token: str) -> None:
 
         if command == "tomorrow":
             handle_tomorrow(message, parts)
+            return
+
+        if command == "near_lesson":
+            handle_near_lesson(message, parts)
             return
 
         if command not in DAYS and command != "all":

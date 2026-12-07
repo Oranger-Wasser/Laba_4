@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from lesson import Lesson
 
@@ -42,3 +42,32 @@ class ScheduleService:
         first_monday = semester_start - timedelta(days=semester_start.weekday())
         weeks_passed = (target - first_monday).days // 7
         return str(weeks_passed % 2 + 1)
+
+    def get_near_lessons(
+        self,
+        lessons: list[Lesson],
+        now: datetime,
+        semester_start: date,
+        semester_end: date,
+    ) -> tuple[datetime, list[Lesson]] | None:
+        day = max(now.date(), semester_start)
+
+        while day <= semester_end:
+            week = self.get_week_number(day, semester_start, semester_end)
+            day_lessons = self.get_day_schedule(lessons, day.weekday(), week)
+
+            for lesson in day_lessons:
+                starts_at = datetime.combine(
+                    day, time.fromisoformat(lesson.start_time), tzinfo=now.tzinfo
+                )
+
+                if starts_at > now:
+                    simultaneous = [
+                        item for item in day_lessons
+                        if item.start_time == lesson.start_time
+                    ]
+                    return starts_at, simultaneous
+
+            day += timedelta(days=1)
+
+        return None
