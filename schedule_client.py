@@ -1,10 +1,12 @@
 import requests
 
+from lesson import Lesson
+
 
 class ScheduleClient:
     API_URL = "https://digital.etu.ru/api/mobile/schedule"
 
-    def get_schedule(self, group_number: str) -> dict:
+    def get_schedule(self, group_number: str) -> list[Lesson]:
         response = requests.get(
             self.API_URL,
             params={"groupNumber": group_number, "joinWeeks": "false"},
@@ -16,13 +18,29 @@ class ScheduleClient:
         if group_number not in data:
             raise ValueError(f"Расписание группы {group_number} не найдено.")
 
-        return data[group_number]
+        lessons = []
+
+        for day_number, day in data[group_number]["days"].items():
+            for record in day["lessons"]:
+                lesson = Lesson(
+                    weekday=int(day_number),
+                    name=record["name"],
+                    week=record["week"],
+                    start_time=record["start_time"],
+                    end_time=record["end_time"],
+                    room=record["room"],
+                    subject_type=record["subjectType"],
+                )
+                lessons.append(lesson)
+
+        return lessons
 
 
 if __name__ == "__main__":
     client = ScheduleClient()
-    schedule = client.get_schedule("5353")
+    lessons = client.get_schedule("5353")
 
-    print(f"Группа: {schedule['group']}")
-    for day in schedule["days"].values():
-        print(f"{day['name']} — записей: {len(day['lessons'])}")
+    print(f"Получено занятий: {len(lessons)}")
+
+    for lesson in lessons[:20]:
+        print(f"{lesson.start_time} — {lesson.name}, неделя {lesson.week}")
