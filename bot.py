@@ -9,6 +9,7 @@ from schedule_service import ScheduleService
 
 
 MOSCOW_TIME = timezone(timedelta(hours=3))
+MESSAGE_LIMIT = 4096
 
 DAYS = {
     "monday": (0, "Понедельник"),
@@ -99,111 +100,61 @@ def run_bot(token: str) -> None:
     client = ScheduleClient()
     service = ScheduleService()
 
-    def handle_tomorrow(message, parts: list[str]) -> None:
-        if len(parts) != 2:
-            bot.reply_to(message, "Пример — завтра 5353 или /tomorrow 5353.")
-            return
-
-        group_number = parts[1]
+    def tomorrow_text(group_number: str) -> str:
         today = datetime.now(MOSCOW_TIME).date()
         tomorrow = service.get_tomorrow_date(today)
-
-        try:
-            semester_start, semester_end = client.get_semester_dates()
-            week = service.get_week_number(tomorrow, semester_start, semester_end)
-            lessons = client.get_schedule(group_number)
-        except requests.RequestException:
-            bot.reply_to(message, "Не удалось получить данные расписания ЛЭТИ.")
-            return
-        except ValueError as error:
-            bot.reply_to(message, str(error))
-            return
+        semester_start, semester_end = client.get_semester_dates()
+        week = service.get_week_number(tomorrow, semester_start, semester_end)
+        lessons = client.get_schedule(group_number)
 
         weekday = tomorrow.weekday()
         day_lessons = service.get_day_schedule(lessons, weekday, week)
         day_text = format_day(DAY_NAMES[weekday], day_lessons)
         header = f"Группа {group_number} — {tomorrow:%d.%m.%Y}, {WEEK_LABELS[week]}"
-        bot.reply_to(message, f"{header}\n\n{day_text}")
+        return f"{header}\n\n{day_text}"
 
-    def handle_near_lesson(message, parts: list[str]) -> None:
-        if len(parts) != 2:
-            bot.reply_to(message, "Пример — ближайшая 5353 или /near_lesson 5353.")
-            return
-
-        group_number = parts[1]
+    def near_lesson_text(group_number: str) -> str:
         now = datetime.now(MOSCOW_TIME)
-
-        try:
-            semester_start, semester_end = client.get_semester_dates()
-            lessons = client.get_schedule(group_number)
-            nearest = service.get_near_lessons(
-                lessons, now, semester_start, semester_end
-            )
-        except requests.RequestException:
-            bot.reply_to(message, "Не удалось получить данные расписания ЛЭТИ.")
-            return
-        except ValueError as error:
-            bot.reply_to(message, str(error))
-            return
+        semester_start, semester_end = client.get_semester_dates()
+        lessons = client.get_schedule(group_number)
+        nearest = service.get_near_lessons(lessons, now, semester_start, semester_end)
 
         if nearest is None:
-            bot.reply_to(message, "Ближайшие пары не найдены в опубликованном расписании.")
-            return
+            return "Ближайшие пары не найдены в опубликованном расписании."
 
         starts_at, near_lessons = nearest
         title = "Ближайшая пара" if len(near_lessons) == 1 else "Ближайшие пары"
         day_text = format_day(DAY_NAMES[starts_at.weekday()], near_lessons)
         header = f"{title} группы {group_number} — {starts_at:%d.%m.%Y}"
-        bot.reply_to(message, f"{header}\n\n{day_text}")
+        return f"{header}\n\n{day_text}"
 
-    @bot.message_handler(content_types=["text"], func=lambda message: True)
-    def handle_message(message) -> None:
-        parts = message.text.split()
-        if not parts:
-            return
-
-        command = parts[0].removeprefix("/").split("@", 1)[0].lower()
-        command = RUSSIAN_COMMANDS.get(command, command)
-
+    def command_text(command: str, arguments: list[str]) -> str | None:
         if command == "start":
-            bot.reply_to(message, START_TEXT)
-            return
-
+            return START_TEXT
         if command == "help":
-            bot.reply_to(message, HELP_TEXT)
-            return
+            return HELP_TEXT
 
         if command == "tomorrow":
-            handle_tomorrow(message, parts)
-            return
-
+            if len(arguments) != 1:
+                return "Пример — завтра 5353 или /tomorrow 5353."
+            return tomorrow_text(arguments[0])
         if command == "near_lesson":
-            handle_near_lesson(message, parts)
-            return
+            if len(arguments) != 1:
+                return "Пример — ближайшая 5353 или /near_lesson 5353."
+            return near_lesson_text(arguments[0])
 
         if command not in DAYS and command != "all":
-            return
+            return None
+        if len(arguments) != 2:
+            return "Пример — понедельник нечёт 5353. Список команд — /help."
 
-        if len(parts) != 3:
-            bot.reply_to(message, "Пример — понедельник нечёт 5353. Список команд — /help.")
-            return
-
-        week_input, group_number = parts[1:]
+        week_input, group_number = arguments
         week = WEEK_ALIASES.get(week_input.lower().replace("ё", "е"))
 
         if week is None:
-            bot.reply_to(message, "Укажи неделю: нечётная (1) или чётная (2).")
-            return
+            return "Укажи неделю — нечётная (1) или чётная (2)."
 
-        try:
-            lessons = client.get_schedule(group_number)
-        except requests.RequestException:
-            bot.reply_to(message, "Не удалось получить расписание ЛЭТИ.")
-            return
-        except ValueError as error:
-            bot.reply_to(message, str(error))
-            return
-
+        lessons = client.get_schedule(group_number)
         sections = [f"Группа {group_number} — {WEEK_LABELS[week]}"]
 
         if command == "all":
@@ -215,6 +166,38 @@ def run_bot(token: str) -> None:
             day_lessons = service.get_day_schedule(lessons, weekday, week)
             sections.append(format_day(day_name, day_lessons))
 
-        bot.reply_to(message, "\n\n".join(sections))
+        return "\n\n".join(sections)
+
+    @bot.message_handler(content_types=["text"], func=lambda message: True)
+    def handle_message(message) -> None:
+        parts = message.text.split()
+        if not parts:
+            return
+
+        command = parts[0].removeprefix("/").split("@", 1)[0].lower()
+        command = RUSSIAN_COMMANDS.get(command, command)
+
+        try:
+            answer = command_text(command, parts[1:])
+        except requests.RequestException:
+            answer = "Не удалось связаться с API расписания ЛЭТИ. Попробуй позже."
+        except ValueError as error:
+            answer = str(error)
+
+        if answer is None:
+            if message.chat.type == "private":
+                bot.reply_to(message, "Команда не распознана. Список команд — /help.")
+            return
+
+        answer = answer.strip()
+        while len(answer) > MESSAGE_LIMIT:
+            split_at = answer.rfind("\n", 1, MESSAGE_LIMIT + 1)
+            if split_at == -1:
+                split_at = MESSAGE_LIMIT
+            bot.reply_to(message, answer[:split_at])
+            answer = answer[split_at:].lstrip()
+
+        if answer:
+            bot.reply_to(message, answer)
 
     bot.infinity_polling()
